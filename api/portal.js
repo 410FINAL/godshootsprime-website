@@ -14,8 +14,11 @@
    timer, who can see what) is checked here. */
 import { PutBucketCorsCommand } from "@aws-sdk/client-s3";
 import {
-  portalBucket, makeBucket, signToken, readToken, sameSecret, uid, HttpError, send, readBody
+  portalBucket, siteBucket, makeBucket, signToken, readToken, sameSecret, uid, HttpError, send, readBody
 } from "./_lib.js";
+import {
+  CATEGORIES, IMAGE as SITE_IMAGE, SETTINGS_KEY, build, publish, cleanSettings, folderFor, versionOf, imgLink
+} from "./_portfolio.js";
 
 const env = process.env;
 const SECTIONS = ["proofs", "finals", "downloads"];
@@ -53,6 +56,18 @@ function access(who, folder) {
   if (who.role === "admin") return "admin";
   if ((who.role === "client" || who.role === "guest") && who.id === folder) return who.role;
   throw new HttpError(403, "This gallery belongs to someone else.");
+}
+function site() {
+  const sb = siteBucket();
+  if (!sb) throw new HttpError(503, "The website bucket isn't connected. Add SITE_BUCKET in Vercel.");
+  return sb;
+}
+/* A photo in one of the website bucket's category folders. */
+function siteKeyOk(key) {
+  key = String(key || "");
+  const parts = key.split("/");
+  if (parts.length < 2 || !CATEGORIES.includes(parts[0].toLowerCase()) || parts.slice(1, -1).some(p => !p || p[0] === "_") || !SITE_IMAGE.test(key) || key.includes("..")) throw new HttpError(400, "Bad photo");
+  return key;
 }
 function folderOk(id) { if (!/^[a-z0-9-]{1,80}$/.test(id || "")) throw new HttpError(400, "Bad folder"); return id; }
 
@@ -469,6 +484,69 @@ const ACTIONS = {
     return { messages, contracts, inquiries, clients: clients.map(c => ({ id: c.id, name: c.name })) };
   },
 
+  /* ----- Portfolio: the public site's photos, in the WEBSITE bucket (see api/_portfolio.js) ----- */
+  async portfolioGet({ who }) {
+    admin(who);
+    const sb = site();
+    const r = await build(sb);
+    const cats = {};
+    CATEGORIES.forEach(cat => {
+      cats[cat] = r.ordered[cat].map(k => ({ key: k, name: k.split("/").pop(), size: r.files[k].size,
+        v: r.files[k].v, thumb: imgLink(k, 1200, r.files[k].v) }));
+    });
+    const h = r.heroKey && r.files[r.heroKey];
+    return { cats, custom: r.custom, settings: r.settings, hero: r.heroKey,
+      heroThumb: h ? imgLink(r.heroKey, 1200, h.v) : null };
+  },
+  /* An upload link for one original; the browser sends the photo straight to Backblaze. */
+  async portfolioUpload({ body, who }) {
+    admin(who);
+    if (!CATEGORIES.includes(body.cat)) throw new HttpError(400, "Bad category");
+    const name = String(body.name || "").replace(/[\/\\]/g, "-").replace(/^\.+/, "").slice(0, 180);
+    if (!SITE_IMAGE.test(name)) throw new HttpError(400, "Only JPEG, PNG or WebP photos can go on the website.");
+    const sb = site();
+    const key = (await folderFor(sb, body.cat)) + name;
+    return { key, url: await sb.signPut(key, body.type || "image/jpeg") };
+  },
+  /* After an upload: the photo's version, and links to save the web sizes the browser made,
+     so the server never has to shrink the ~20 MB original itself. */
+  async portfolioAdded({ body, who }) {
+    admin(who);
+    const sb = site(), key = siteKeyOk(body.key);
+    const hit = (await sb.list(key)).keys.find(k => k.key === key);
+    if (!hit) throw new HttpError(404, "That photo didn't arrive. Try again.");
+    const v = versionOf(hit.modified), urls = {};
+    for (const w of [480, 1200, 2400]) urls[w] = await sb.signPut(`_web/${v}/${w}/${key}.jpg`, "image/jpeg");
+    return { key, v, size: hit.size, thumb: imgLink(key, 1200, v), urls };
+  },
+  async portfolioDelete({ body, who }) {
+    admin(who);
+    const sb = site();
+    const keys = (Array.isArray(body.keys) ? body.keys : [body.key]).slice(0, 500).map(siteKeyOk);
+    for (const k of keys) await sb.del(k);
+    const s = cleanSettings(await sb.getJSON(SETTINGS_KEY));
+    if (keys.includes(s.hero)) s.hero = null;
+    CATEGORIES.forEach(cat => {
+      const c = s.cats[cat];
+      if (keys.includes(c.lead)) c.lead = null;
+      if (c.order) c.order = c.order.filter(k => !keys.includes(k));
+    });
+    await sb.putJSON(SETTINGS_KEY, s);
+    await publish(sb, s);
+  },
+  async portfolioSave({ body, who }) {
+    admin(who);
+    const sb = site(), s = cleanSettings(body.settings);
+    await sb.putJSON(SETTINGS_KEY, s);
+    await publish(sb, s);
+    return { ok: true };
+  },
+  /* Rebuilds the site's list, e.g. after a batch of uploads. */
+  async portfolioPublish({ who }) {
+    admin(who);
+    await publish(site());
+  },
+
   /* ----- One-time setup: let the site upload to and zip from the portal bucket (CORS) ----- */
   async setupStorage({ b, body, who, req }) {
     admin(who);
@@ -477,10 +555,13 @@ const ACTIONS = {
     (env.SITE_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean).forEach(o => origins.add(o));
     /* A key limited to one bucket isn't allowed to change bucket settings, so this can use
        the master key once. It's used for this request only and never saved. */
+    /* bucket: "site" sets up the website bucket instead, for uploads from the Portfolio tab. */
+    const base = body.bucket === "site" ? site() : b;
+    const endpoint = body.bucket === "site" ? env.SITE_ENDPOINT || env.B2_ENDPOINT : env.B2_ENDPOINT;
     const target = body.masterKeyId && body.masterKey
-      ? makeBucket(env.B2_ENDPOINT, body.masterKeyId, body.masterKey, b.name) : b;
+      ? makeBucket(endpoint, body.masterKeyId, body.masterKey, base.name) : base;
     await target.s3.send(new PutBucketCorsCommand({
-      Bucket: b.name,
+      Bucket: base.name,
       CORSConfiguration: { CORSRules: [{
         AllowedOrigins: [...origins], AllowedMethods: ["GET", "HEAD", "PUT"],
         AllowedHeaders: ["*"], ExposeHeaders: ["ETag"], MaxAgeSeconds: 3600

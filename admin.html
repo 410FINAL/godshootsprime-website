@@ -340,6 +340,46 @@ body.uploading .toast { bottom: calc(220px + env(safe-area-inset-bottom, 0px)); 
 .preview-note { border: 1px solid var(--line); color: var(--grey); padding: 14px 18px; font-size: 14px; margin-bottom: 28px; }
 .preview-note b { color: var(--ink); font-weight: 400; }
 
+/* Portfolio tab */
+.pf-note { color: var(--grey); margin: -8px 0 24px; max-width: 70ch; }
+.pf-front { grid-template-columns: 180px minmax(0, 1fr); align-items: center; margin-bottom: 16px; }
+.pf-hero { aspect-ratio: 4 / 5; background: var(--black); display: grid; place-items: center; overflow: hidden; }
+.pf-hero img { width: 100%; height: 100%; object-fit: cover; }
+.pf-hero-text { display: grid; gap: 10px; }
+.pf-hero-text p { margin: 0; }
+.pf-hero-text .hint { margin: 0; }
+.pf-hero-text .hint b { color: var(--grey); font-weight: 400; }
+.pf-card .tabs { margin-bottom: 0; }
+.pf-order { display: flex; justify-content: space-between; align-items: center; gap: 10px 20px; flex-wrap: wrap; color: var(--grey); font-size: 14px; }
+.pf-order:empty { display: none; }
+.pf-order .phone { display: none; }
+@media (hover: none) { .pf-order .desk { display: none; } .pf-order .phone { display: inline; } }
+.pf-grid .thumb { cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pf-grid .thumb.pending { cursor: default; }
+.pf-grid .thumb.failed { cursor: pointer; }
+.pf-grid .thumb.wait .ph img, .pf-grid .thumb.failed .ph img { opacity: .35; filter: grayscale(1); }
+.pf-grid .thumb .ph { background: var(--raise); }
+.pf-grid .thumb.lift { opacity: .35; }
+.pf-grid .thumb.sel .ph { outline: 2px solid var(--white); outline-offset: -2px; }
+.pf-tick { position: absolute; bottom: 6px; right: 6px; width: 24px; height: 24px; border: 1px solid rgba(255, 255, 255, .7); background: rgba(0, 0, 0, .45); pointer-events: none; }
+.thumb.pending .pf-tick { display: none; }
+.thumb.sel .pf-tick { background: var(--white); border-color: var(--white); }
+.thumb.sel .pf-tick::after { content: ""; position: absolute; left: 8px; top: 3px; width: 6px; height: 12px; border: solid var(--black); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.pf-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 75; background: var(--lift); border-top: 1px solid var(--dim); padding: 14px 0 calc(14px + env(safe-area-inset-bottom, 0px)); animation: rise .3s var(--ease); }
+.pf-bar .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+.pf-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pf-ask { color: var(--ink); font-size: 14px; margin-right: 6px; }
+body.pf-picking .page { padding-bottom: 160px; }
+body.pf-picking .toast { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+body.pf-picking .queue.float { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+.targets.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .pf-front { grid-template-columns: 96px minmax(0, 1fr); gap: 16px; }
+  .pf-acts { width: 100%; }
+  .pf-acts .btn { flex: 1 1 auto; }
+}
+@media (max-width: 640px) { .targets.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 @media (hover: hover) {
   .btn:not([disabled]):hover { background: var(--white); color: var(--black); border-color: var(--white); }
   .btn.solid:not([disabled]):hover { background: transparent; color: var(--white); }
@@ -616,10 +656,11 @@ addEventListener("hashchange", function (e) {
 addEventListener("beforeunload", function (e) { if (uploads && uploads.busy()) { e.preventDefault(); e.returnValue = ""; } });
 function route() {
   var h = decodeURIComponent(location.hash.slice(1));
-  openFolder = null; dropTarget = null; uploads = null; document.body.classList.remove("uploading");
+  openFolder = null; dropTarget = null; uploads = null; document.body.classList.remove("uploading", "pf-picking");
   scrollTo(0, 0);
   if (h === "settings") return renderSettings();
   if (h === "inquiries") return renderInquiries();
+  if (h === "portfolio") return renderPortfolio();
   if (h) return GS.getClient(h).then(function (c) { c ? renderFolder(c) : (location.hash = ""); });
   renderHome();
 }
@@ -628,6 +669,7 @@ function pageTabs(active) {
   return '<div class="tabs" role="tablist">' +
     '<a class="tab" role="tab" href="#" aria-selected="' + (active === "home") + '">Client folders</a>' +
     '<a class="tab" role="tab" href="#inquiries" aria-selected="' + (active === "inquiries") + '">Inquiries</a>' +
+    '<a class="tab" role="tab" href="#portfolio" aria-selected="' + (active === "portfolio") + '">Portfolio</a>' +
     '<a class="tab" role="tab" href="#settings" aria-selected="' + (active === "settings") + '">Site text &amp; settings</a></div>';
 }
 var PREVIEW_NOTE = '<p class="preview-note"><b>Preview mode.</b> Folders and photos are saved in this browser only, so clients on other devices won\'t see them yet. This switches to online storage once hosting is set up.</p>';
@@ -1312,6 +1354,10 @@ function renderFolder(c) {
     open: function (n) {
       $("ds-count").textContent = n ? plural(n, "item") : "Photos";
       $("ds-name").textContent = c.name || "this client";
+      $("ds-sections").previousElementSibling.textContent = "1 · Section";
+      $("ds-sections").classList.remove("four");
+      $("ds-folders").parentNode.hidden = false;
+      $("dropscreen").querySelector(".ds-hint").textContent = "Move over a section, then a folder. Let go anywhere to use what's lit.";
       $("ds-sections").innerHTML = PT.map(function (t) {
         return '<div class="target" data-k="' + t.key + '"><b>' + t.title + "</b><small>" + t.drop + "</small></div>";
       }).join("");
@@ -1582,6 +1628,363 @@ function renderSettings() {
       $("np1").value = $("np2").value = ""; toast("Password changed");
     });
   });
+}
+
+/* ---------- Portfolio: the photos on the public site (website bucket) ----------
+   Each category's first photo is its main photo, shown big at the top of the gallery.
+   Order is the site's automatic mix until a photo is dragged or moved; from then on it's yours. */
+var PF_CATS = [{ key: "fashion", title: "Fashion" }, { key: "events", title: "Events" }, { key: "couples", title: "Couples" }, { key: "boudoir", title: "Boudoir" }];
+var PF_PHOTO = /\.(jpe?g|png|webp)$/i;
+function loadSortable() {
+  if (window.Sortable) return Promise.resolve();
+  return new Promise(function (res, rej) {
+    var s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js";
+    s.onload = res; s.onerror = rej; document.head.appendChild(s);
+  });
+}
+function renderPortfolio() {
+  var app = $("app");
+  app.innerHTML = '<div class="wrap page">' +
+    '<div class="page-head"><h1>Port<em>folio</em></h1><div class="actions"><a class="btn small" href="/" target="_blank" rel="noopener">View site</a></div></div>' +
+    pageTabs("portfolio") +
+    (GS.mode === "remote" ? '<div id="pf"><p class="empty">Loading your photos…</p></div>' :
+      '<p class="preview-note"><b>Preview mode.</b> The portfolio is managed here once the site is online.</p>') + "</div>";
+  if (GS.mode !== "remote") return;
+
+  var data = null, cat = ss("gsp-pf-cat") || "fashion", picked = [], saveT = null, confirming = false, sortable = null;
+  var LANES = 3, TRIES = 3, queue = [], active = 0, batch = null, pending = [];
+  if (!PF_CATS.some(function (t) { return t.key === cat; })) cat = "fashion";
+  var titleOf = function (k) { return PF_CATS.filter(function (t) { return t.key === k; })[0].title; };
+  var list = function () { return data.cats[cat]; };
+  var setOf = function (k) { return data.settings.cats[k]; };
+
+  function load() {
+    return GS.portfolio("Get").then(function (d) { data = d; if (!$("pf-grid")) build(); paint(); }, function (e) {
+      if ($("pf")) $("pf").innerHTML = '<p class="empty">Couldn\'t load the portfolio: ' + esc(e.message) + ' <button class="link" type="button" id="pf-again">Try again</button></p>';
+      if ($("pf-again")) $("pf-again").onclick = function () { $("pf").innerHTML = '<p class="empty">Loading…</p>'; load(); };
+    });
+  }
+  function build() {
+    $("pf").innerHTML =
+      '<p class="sub pf-note">This is what shows on your website. Changes go live within about two minutes.</p>' +
+      '<section class="card pf-front"><div class="pf-hero" id="pf-hero"></div><div class="pf-hero-text"><h2>Front <em>page</em></h2>' +
+        '<p class="muted" id="pf-hero-name"></p><p class="hint">To change it, tap any photo below and choose <b>Use on front page</b>.</p></div></section>' +
+      '<section class="card wide pf-card">' +
+        '<div class="tabs" role="tablist" id="pf-tabs"></div>' +
+        '<div class="pf-setup confirm" id="pf-setup" hidden>' +
+          '<p><b>One step before uploads work.</b> Your website storage needs to let this page send photos to it.</p>' +
+          '<div class="row"><button class="btn small solid" type="button" id="pfs-run">Finish setup</button></div>' +
+          '<div id="pfs-master" hidden><p class="muted">Backblaze needs your master application key once for this (Backblaze → Application Keys). It\'s used for this one request and not saved.</p>' +
+            '<label class="field"><span class="label">keyID</span><input class="text" id="pfs-id" autocomplete="off"></label>' +
+            '<label class="field"><span class="label">applicationKey</span><input class="text" id="pfs-key" type="password" autocomplete="off"></label>' +
+            '<div class="row"><button class="btn small solid" type="button" id="pfs-go">Finish setup</button></div></div>' +
+          '<p class="error" id="pfs-err"></p></div>' +
+        '<label class="drop" id="pf-drop"><input type="file" id="pf-files" multiple accept="image/jpeg,image/png,image/webp">' + UPLOAD_ICON +
+          '<b><span class="desk">Drag photos here</span><span class="phone">Add photos</span></b>' +
+          '<span class="or"><span class="desk">or <u>choose files</u>. JPEG, PNG or WebP.</span><span class="phone">Tap to pick from your camera roll or Files.</span></span>' +
+          '<span class="to label" id="pf-to"></span></label>' +
+        '<div class="pf-order" id="pf-order"></div>' +
+        '<div class="queue float" id="up-queue" role="status" hidden>' +
+          '<div class="qrow"><span class="big" id="q-count"></span><span class="pct" id="q-pct"></span></div>' +
+          '<div class="qrow"><span id="q-text"></span><span class="nums" id="q-size"></span></div>' +
+          '<div class="qbar"><i id="q-bar"></i></div>' +
+          '<div class="qrow"><div class="chips" id="q-chips"></div><button class="btn small quiet" type="button" id="q-stop">Stop uploading</button></div>' +
+        '</div>' +
+        '<div class="thumbs pf-grid" id="pf-grid"></div>' +
+      '</section>' +
+      '<div class="pf-bar" id="pf-bar" hidden><div class="wrap"><span class="label" id="pf-count"></span><div class="pf-acts" id="pf-acts"></div></div></div>';
+    $("pf-files").addEventListener("change", function () { addFiles(Array.from(this.files), cat); this.value = ""; });
+    $("q-stop").onclick = stopAll;
+    $("pfs-run").onclick = function () { GS.setupStorage(undefined, undefined, "site").then(setupDone, setupFail); };
+    $("pfs-go").onclick = function () {
+      GS.setupStorage($("pfs-id").value.trim(), $("pfs-key").value.trim(), "site").then(function () { $("pfs-id").value = $("pfs-key").value = ""; setupDone(); }, setupFail);
+    };
+    loadSortable().then(function () {
+      if (!$("pf-grid")) return;
+      sortable = Sortable.create($("pf-grid"), {
+        animation: 160, delay: 220, delayOnTouchOnly: true, touchStartThreshold: 6, forceFallback: true, fallbackTolerance: 4,
+        draggable: ".thumb:not(.pending)", filter: ".pending", ghostClass: "lift",
+        onEnd: function (e) {
+          if (e.oldIndex === e.newIndex) return;
+          var keys = Array.from($("pf-grid").querySelectorAll(".thumb[data-key]")).map(function (f) { return f.dataset.key; });
+          var by = {}; list().forEach(function (p) { by[p.key] = p; });
+          data.cats[cat] = keys.map(function (k) { return by[k]; }).filter(Boolean);
+          data.custom[cat] = true; save(); paint();
+        }
+      });
+    }, function () {});
+  }
+  function setupDone() { $("pf-setup").hidden = true; toast("Done. Uploads to your website work now."); }
+  function setupFail(e) {
+    if (/needs-master-key/.test(e.message)) { $("pfs-master").hidden = false; $("pfs-err").textContent = ""; }
+    else $("pfs-err").textContent = e.message;
+  }
+
+  function paint() {
+    if (!$("pf-grid")) return;
+    $("pf-tabs").innerHTML = PF_CATS.map(function (t) {
+      return '<button class="tab" type="button" role="tab" data-c="' + t.key + '" aria-selected="' + (t.key === cat) + '">' + t.title + "<sup>" + data.cats[t.key].length + "</sup></button>";
+    }).join("");
+    $("pf-tabs").querySelectorAll("[data-c]").forEach(function (b) {
+      b.onclick = function () { cat = b.dataset.c; ss("gsp-pf-cat", cat); picked = []; confirming = false; paint(); };
+    });
+    $("pf-to").innerHTML = "Adds to <b>" + titleOf(cat) + "</b>";
+    var hero = $("pf-hero"), found = null;
+    PF_CATS.forEach(function (t) { data.cats[t.key].forEach(function (p) { if (p.key === data.hero) found = p; }); });
+    hero.innerHTML = data.hero ? '<img alt="">' : '<span class="muted">None yet</span>';
+    if (data.hero) hero.firstChild.src = found ? found.thumb : data.heroThumb;
+    $("pf-hero-name").textContent = data.hero ? data.hero.split("/")[0] + " · " + data.hero.split("/").pop() : "";
+    $("pf-order").innerHTML = list().length < 2 ? "" : data.custom[cat]
+      ? '<span>Your order. The first photo is the big one at the top of ' + titleOf(cat) + '. <span class="desk">Drag to rearrange.</span><span class="phone">Press and hold a photo to drag it.</span></span><button class="link" type="button" id="pf-mix">Go back to automatic mix</button>'
+      : '<span>Automatic mix (spreads out photos from the same shoot). The first photo is the big one at the top. <span class="desk">Drag a photo to set your own order.</span><span class="phone">Press and hold a photo to drag it and set your own order.</span></span>';
+    if ($("pf-mix")) $("pf-mix").onclick = function () {
+      setOf(cat).order = null; data.custom[cat] = false;
+      saveNow().then(load);
+    };
+    var grid = $("pf-grid");
+    grid.replaceChildren();
+    var mine = pending.filter(function (p) { return p.cat === cat; });
+    mine.forEach(function (p) { grid.appendChild(tileFor(p)); paintTile(p); });
+    list().forEach(function (p, i) { grid.appendChild(tileFor(p)); paintTile(p, i); });
+    if (!mine.length && !list().length) grid.innerHTML = '<p class="empty">No ' + titleOf(cat) + ' photos yet. Add some above. Until then this category stays off your site.</p>';
+    paintBar();
+  }
+  function tileFor(p) {
+    if (p.el) return p.el;
+    var f = document.createElement("figure"); f.className = "thumb";
+    f.innerHTML = '<div class="ph"><img alt="" loading="lazy" decoding="async"><div class="up-state"><span></span><i><b></b></i></div><span class="pf-tick" aria-hidden="true"></span></div><figcaption><span></span></figcaption>';
+    f.querySelector("figcaption span").textContent = p.name;
+    if (p.thumb) f.querySelector("img").src = p.thumb;
+    else f.querySelector("img").remove();
+    if (p.key) f.dataset.key = p.key;
+    f.addEventListener("click", function () {
+      if (p.pending) { if (p.state === "failed") retry(p); return; }
+      var at = picked.indexOf(p.key);
+      if (at > -1) picked.splice(at, 1); else picked.push(p.key);
+      confirming = false; paint();
+    });
+    p.el = f;
+    return f;
+  }
+  function paintTile(p, i) {
+    var f = p.el;
+    f.classList.toggle("pending", !!p.pending);
+    ["wait", "up", "failed"].forEach(function (s) { f.classList.toggle(s, p.state === s); });
+    f.classList.toggle("sel", !p.pending && picked.indexOf(p.key) > -1);
+    f.querySelectorAll(".mark-on").forEach(function (m) { m.remove(); });
+    var marks = [];
+    if (!p.pending && i === 0) marks.push("Main");
+    if (!p.pending && p.key === data.hero) marks.push("Front page");
+    if (marks.length) { var m = document.createElement("span"); m.className = "mark-on label"; m.textContent = marks.join(" · "); f.appendChild(m); }
+    var st = f.querySelector(".up-state"), bar = st.querySelector("b");
+    st.hidden = !p.pending;
+    if (!p.pending) return;
+    if (p.state === "failed") { st.firstChild.textContent = "Didn't upload · tap to retry"; bar.style.width = "0"; }
+    else if (p.state === "wait") { st.firstChild.textContent = p.tries ? "Trying again" : "Waiting"; bar.style.width = "0"; }
+    else { var pc = Math.min(99, Math.floor((p.sent || 0) * 100)); st.firstChild.textContent = pc + "%"; bar.style.width = pc + "%"; }
+    f.title = p.state === "failed" ? p.error || "" : "";
+  }
+
+  /* ----- Actions on the photos you've tapped ----- */
+  function paintBar() {
+    var bar = $("pf-bar");
+    picked = picked.filter(function (k) { return list().some(function (p) { return p.key === k; }); });
+    bar.hidden = !picked.length;
+    document.body.classList.toggle("pf-picking", !!picked.length);
+    if (!picked.length) return;
+    var one = picked.length === 1, acts = $("pf-acts");
+    $("pf-count").textContent = picked.length === 1 ? "1 photo" : picked.length + " photos";
+    if (confirming) {
+      acts.innerHTML = '<span class="pf-ask">Delete ' + (one ? "this photo" : "these " + picked.length + " photos") + ' from your website?</span>' +
+        '<button class="btn small solid" type="button" data-a="yes">Delete</button><button class="btn small quiet" type="button" data-a="no">Cancel</button>';
+    } else {
+      acts.innerHTML = (one ? '<button class="btn small" type="button" data-a="main">Make main photo</button><button class="btn small" type="button" data-a="front">Use on front page</button>' : "") +
+        '<button class="btn small" type="button" data-a="top">Move to top</button><button class="btn small" type="button" data-a="end">Move to end</button>' +
+        '<button class="btn small" type="button" data-a="del">Delete</button><button class="btn small" type="button" data-a="clear">Done</button>';
+    }
+    acts.querySelectorAll("[data-a]").forEach(function (b) { b.onclick = function () { act(b.dataset.a); }; });
+  }
+  function act(a) {
+    var l = list(), chosen = l.filter(function (p) { return picked.indexOf(p.key) > -1; });
+    var rest = l.filter(function (p) { return picked.indexOf(p.key) < 0; });
+    if (a === "clear" || a === "no") { if (a === "clear") picked = []; confirming = false; return paint(); }
+    if (a === "del") { confirming = true; return paintBar(); }
+    if (a === "yes") {
+      var keys = picked.slice();
+      confirming = false;
+      $("pf-acts").innerHTML = '<span class="pf-ask">Deleting…</span>';
+      return GS.portfolio("Delete", { keys: keys }).then(function () {
+        toast(plural(keys.length, "photo") + " deleted from your website");
+        picked = []; load();
+      }, function (e) { toast("Couldn't delete: " + e.message, 6000); paint(); });
+    }
+    if (a === "front") {
+      data.settings.hero = data.hero = picked[0];
+      picked = []; save(); paint(); toast("That's your front page photo now"); return;
+    }
+    if (a === "main") {
+      data.cats[cat] = chosen.concat(rest);
+      setOf(cat).lead = picked[0];
+      picked = []; save(); paint(); toast("Main photo for " + titleOf(cat) + " set"); return;
+    }
+    /* Moving sets your own order. Top means just after the main photo. */
+    if (a === "top") data.cats[cat] = rest.length && chosen.indexOf(l[0]) < 0 ? [rest[0]].concat(chosen, rest.slice(1)) : chosen.concat(rest);
+    if (a === "end") data.cats[cat] = rest.concat(chosen);
+    picked = []; data.custom[cat] = true; save(); paint();
+  }
+
+  /* ----- Saving: order and main photos live in a small settings file next to the photos ----- */
+  function settingsNow() {
+    PF_CATS.forEach(function (t) {
+      var s = setOf(t.key), l = data.cats[t.key];
+      if (data.custom[t.key]) s.order = l.map(function (p) { return p.key; });
+      if (l.length && (data.custom[t.key] || s.lead)) s.lead = l[0].key;
+    });
+    return data.settings;
+  }
+  function saveNow() { clearTimeout(saveT); saveT = null; return GS.portfolio("Save", { settings: settingsNow() }).then(flashSaved, function (e) { toast("Couldn't save: " + e.message, 6000); }); }
+  function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 700); }
+
+  /* ----- Uploads: straight to Backblaze, three at a time, failed ones tried again (3 tries) ----- */
+  function addFiles(files, into) {
+    var taken = {}, dup = 0, other = 0, add = [];
+    data.cats[into].concat(pending.filter(function (p) { return p.cat === into && p.state !== "failed"; })).forEach(function (p) { taken[p.name.toLowerCase()] = 1; });
+    files.forEach(function (f) {
+      if (f.name.charAt(0) === ".") return;
+      if (!PF_PHOTO.test(f.name)) { other++; return; }
+      if (taken[f.name.toLowerCase()]) { dup++; return; }
+      taken[f.name.toLowerCase()] = 1; add.push(f);
+    });
+    if (!add.length) {
+      var why = [];
+      if (dup) why.push(plural(dup, "photo") + " already in " + titleOf(into));
+      if (other) why.push(plural(other, "file") + " that aren't JPEG, PNG or WebP");
+      toast("Nothing new to add" + (why.length ? ": " + why.join(", ") : "") + ".", 5000);
+      return;
+    }
+    if (!batch) batch = { cats: {}, total: 0, bytes: 0, doneBytes: 0, done: 0, failed: 0, dup: 0, other: 0 };
+    var b = batch; b.cats[into] = 1; b.dup += dup; b.other += other;
+    var items = add.map(function (f) { return { pending: true, state: "wait", name: f.name, cat: into, file: f, size: f.size, sent: 0, batch: b }; });
+    b.total += items.length; b.bytes += items.reduce(function (s, p) { return s + p.size; }, 0);
+    pending = items.concat(pending);
+    queue = queue.concat(items);
+    if (cat !== into) { cat = into; ss("gsp-pf-cat", cat); picked = []; }
+    paint(); paintQueue(); pump();
+  }
+  function retry(p) {
+    if (!batch) batch = { cats: {}, total: 0, bytes: 0, doneBytes: 0, done: 0, failed: 0, dup: 0, other: 0 };
+    var b = batch;
+    if (p.batch === b) b.failed--; else b.total++;
+    b.cats[p.cat] = 1; b.bytes += p.size; p.batch = b; p.state = "wait"; p.sent = 0; p.tries = 0;
+    queue.push(p); paintTile(p); paintQueue(); pump();
+  }
+  function pump() { while (active < LANES && queue.length) send(queue.shift()); }
+  function send(p) {
+    active++;
+    var b = p.batch, ctl = p.ctl = { progress: function (fr) { p.sent = fr; if (p.el && p.el.isConnected) paintTile(p); paintQueue(); } };
+    p.state = "up"; if (p.el) paintTile(p);
+    GS.addPortfolioPhoto(p.cat, p.file, ctl).then(function (r) {
+      pending = pending.filter(function (q) { return q !== p; });
+      if (ctl.stopped) return;
+      var l = data.cats[p.cat];
+      /* New photos go just after the main photo (or become it, in an empty category). */
+      var item = { key: r.key, name: r.name, size: r.size, v: r.v, thumb: r.thumb };
+      if (l.length) l.splice(1, 0, item); else l.push(item);
+      b.done++; b.doneBytes += p.size;
+      if (p.cat === cat) paint();
+      var el = item.el && item.el.isConnected ? item.el : null;
+      if (el) { el.classList.add("fresh"); setTimeout(function () { el.classList.remove("fresh"); }, 2400); }
+    }).catch(function (e) {
+      if (ctl.stopped) return;
+      p.state = "failed"; p.sent = 0;
+      p.error = b.error = (e && e.message) || "Upload failed";
+      p.tries = (p.tries || 0) + 1; b.failed++; b.bytes -= p.size;
+      if (/Couldn't reach Backblaze/.test(p.error) && $("pf-setup")) $("pf-setup").hidden = false;
+    }).then(function () {
+      active--;
+      if (p.el && p.el.isConnected) paintTile(p);
+      paintQueue();
+      if (batch && !queue.length && !active) retryOrWrap(); else pump();
+    });
+  }
+  function retryOrWrap() {
+    var b = batch, again = pending.filter(function (p) { return p.batch === b && p.state === "failed" && (p.tries || 0) < TRIES; });
+    if (!again.length) return wrapUp(false);
+    again.forEach(function (p) { p.state = "wait"; p.sent = 0; b.failed--; b.bytes += p.size; queue.push(p); if (p.el) paintTile(p); });
+    paintQueue();
+    setTimeout(function () { if (batch === b) pump(); }, 2000);
+  }
+  function wrapUp(stopped) {
+    var b = batch; batch = null;
+    if ($("up-queue")) $("up-queue").hidden = true;
+    document.body.classList.remove("uploading");
+    var cats = Object.keys(b.cats).map(titleOf).join(", ");
+    var t = (stopped ? "Stopped. " : "") + plural(b.done, "photo") + " added to " + cats;
+    if (b.failed > 0) t += " · " + b.failed + " still didn't upload after " + TRIES + " tries: " + b.error;
+    var skip = [];
+    if (b.dup) skip.push(b.dup + " already there");
+    if (b.other) skip.push(plural(b.other, "file") + " not JPEG, PNG or WebP");
+    if (skip.length) t += " · skipped " + skip.join(", ");
+    toast(t, b.failed > 0 ? 15000 : 5000);
+    /* Puts the new photos on the site (and keeps your order, if you set one). */
+    if (b.done) saveNow();
+    paint();
+  }
+  function paintQueue() {
+    var b = batch, box = $("up-queue");
+    if (!b || !box) return;
+    box.hidden = false; document.body.classList.add("uploading");
+    var flying = pending.reduce(function (s, p) { return s + (p.batch === b && p.state === "up" ? (p.sent || 0) * p.size : 0); }, 0);
+    $("q-count").innerHTML = b.done + " of " + b.total + "<small>uploaded</small>";
+    $("q-text").textContent = "To " + Object.keys(b.cats).map(titleOf).join(", ");
+    var sent = Math.min(b.bytes, flying + b.doneBytes);
+    $("q-pct").textContent = (b.bytes ? Math.floor(sent / b.bytes * 100) : 0) + "%";
+    $("q-size").textContent = mb(sent) + " of " + mb(b.bytes);
+    $("q-bar").style.width = (b.bytes ? sent / b.bytes * 100 : 0) + "%";
+    var chips = [];
+    if (b.dup) chips.push('<span class="chip">' + plural(b.dup, "photo") + " already here, skipped</span>");
+    if (b.other) chips.push('<span class="chip">' + plural(b.other, "file") + " not a photo, skipped</span>");
+    if (b.failed > 0) chips.push('<span class="chip">' + b.failed + " failed, will try again: " + esc(b.error) + "</span>");
+    $("q-chips").innerHTML = chips.join("");
+  }
+  function mb(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.ceil(n / 1e3) + " KB"; }
+  function stopAll() {
+    if (!batch) return;
+    queue = [];
+    pending = pending.filter(function (p) {
+      if (p.batch !== batch) return true;
+      if (p.ctl) { p.ctl.stopped = true; if (p.ctl.abort) p.ctl.abort(); }
+      return false;
+    });
+    wrapUp(true);
+  }
+  uploads = { busy: function () { return !!batch; }, stop: stopAll };
+
+  /* The full-window drop screen: aim at a category. */
+  var aimCat = cat, self;
+  function aim() { $("dropscreen").querySelectorAll("[data-k]").forEach(function (t) { t.classList.toggle("on", t.dataset.k === aimCat); }); }
+  self = dropTarget = {
+    alive: function () { return !!$("pf-grid"); },
+    open: function (n) {
+      $("ds-count").textContent = n ? plural(n, "item") : "Photos";
+      $("ds-name").textContent = "your website";
+      $("ds-sections").previousElementSibling.textContent = "Category";
+      $("ds-sections").classList.add("four");
+      $("ds-folders").parentNode.hidden = true;
+      $("dropscreen").querySelector(".ds-hint").textContent = "Move over a category. Let go anywhere to use what's lit.";
+      $("ds-sections").innerHTML = PF_CATS.map(function (t) { return '<div class="target" data-k="' + t.key + '"><b>' + t.title + "</b></div>"; }).join("");
+      aimCat = cat; aim();
+    },
+    over: function (t) { if (t && t.dataset.k) { aimCat = t.dataset.k; aim(); } },
+    drop: function (dt) {
+      var into = aimCat;
+      collectDrop(dt).then(function (files) {
+        if (dropTarget === self && data) addFiles(files.map(function (f) { return f.file; }), into);
+      });
+    }
+  };
+  load();
 }
 
 /* ---------- Activity: unread messages and signatures, checked every few seconds ---------- */

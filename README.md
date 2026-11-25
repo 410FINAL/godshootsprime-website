@@ -23,6 +23,16 @@ Once Backblaze is connected (see "Going live"), the site loads your portfolio st
 - Change captions or add more photos in the `GALLERIES` list. Any photo that can't be found shows a grey placeholder.
 - Export around 2400px on the long edge, JPEG quality ~80.
 
+## Portfolio (admin → Portfolio)
+
+The public portfolio is managed in the admin under **Portfolio**, from a phone or laptop:
+- Pick a category (Fashion, Events, Couples, Boudoir) and drag photos onto the page or tap **Add photos**. They go straight into that category's folder in the website bucket at full size, with the web sizes made in your browser so the site shows them right away.
+- The first photo in a category is its main photo, shown big at the top of that gallery.
+- Order starts as the automatic mix. Drag a photo (on a phone, press and hold) or use **Move to top / Move to end** to set your own order; **Go back to automatic mix** undoes it.
+- Tap photos to select them: **Make main photo**, **Use on front page**, move, or **Delete**.
+
+Changes show on the site within about two minutes. The choices are saved in the website bucket at `_site/portfolio-settings.json`, and the finished list the site reads at `_site/portfolio.json`. Photos dropped straight into a folder in Backblaze still appear within the hour. The first upload may ask you to press **Finish setup** once (lets the page send photos to the website bucket).
+
 ## Print Archive sign-ups (prints/index.html)
 
 The Print Archive isn't open yet. `/prints` is a "coming soon" page that collects emails. Every sign-up is saved in the portal bucket (`data/print-list/`) as a backup, and added to a Google Sheet once it's linked:

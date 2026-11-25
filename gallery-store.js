@@ -460,6 +460,30 @@
     decoding = job.catch(function () {});
     return job;
   }
+  /* The three widths the public site shows (matching api/img.js), made from one decode. */
+  function webSizes(file) {
+    var job = decoding.then(function () {
+      return createImageBitmap(file).then(function (bmp) {
+        function draw(src, w, h, max) {
+          var k = Math.min(1, max / w), c = document.createElement("canvas");
+          c.width = Math.round(w * k); c.height = Math.round(h * k);
+          var g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+          g.drawImage(src, 0, 0, c.width, c.height);
+          return c;
+        }
+        var big = draw(bmp, bmp.width, bmp.height, 2400);
+        bmp.close && bmp.close();
+        var mid = draw(big, big.width, big.height, 1200), small = draw(mid, mid.width, mid.height, 480);
+        var blob = function (c, q) { return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new Error("resize")); }, "image/jpeg", q); }); };
+        return Promise.all([blob(small, 0.72), blob(mid, 0.8), blob(big, 0.8)]).then(function (b) {
+          big.width = mid.width = small.width = 0; /* frees the memory straight away on iPhones */
+          return { 480: b[0], 1200: b[1], 2400: b[2] };
+        });
+      });
+    });
+    decoding = job.catch(function () {});
+    return job;
+  }
   /* ctl (optional): ctl.progress(fraction) while sending; ctl.abort() is set so the upload can be stopped. */
   function putTo(url, blob, type, ctl) {
     return new Promise(function (res, rej) {
@@ -543,6 +567,28 @@
       });
     },
     deletePhoto: function (id) { return api("deletePhoto", { id: id }); },
+
+    /* Portfolio (the public site's photos, in the website bucket). */
+    portfolio: function (action, data) { return api("portfolio" + action, data); },
+    addPortfolioPhoto: function (cat, file, ctl) {
+      var type = file.type || "image/jpeg";
+      return Promise.all([
+        webSizes(file).catch(function () { return null; }),
+        api("portfolioUpload", { cat: cat, name: file.name, type: type })
+          .then(function (u) {
+            if (ctl && ctl.stopped) throw new Error("stopped");
+            return putTo(u.url, file, type, ctl).then(function () { return api("portfolioAdded", { key: u.key }); });
+          })
+      ]).then(function (r) {
+        var sizes = r[0], a = r[1];
+        /* Best effort: if a web size doesn't save, the server makes it the first time it's shown. */
+        var jobs = sizes ? [480, 1200, 2400].map(function (w) { return putTo(a.urls[w], sizes[w], "image/jpeg").catch(function () {}); }) : [];
+        return Promise.all(jobs).then(function () {
+          return { key: a.key, name: a.key.split("/").pop(), size: a.size, v: a.v,
+            thumb: sizes ? URL.createObjectURL(sizes[480]) : a.thumb };
+        });
+      });
+    },
     photoBlob: function (p) {
       return api("download", { clientId: p.clientId, id: p.id }).then(function (r) {
         return fetch(r.url).then(function (x) { if (!x.ok) throw new Error("Download failed"); return x.blob(); });
@@ -576,7 +622,7 @@
     addMessage: function (clientId, from, text) { return api("addMessage", { clientId: clientId, text: text }); },
     markRead: function (clientId) { return api("markRead", { clientId: clientId }); },
     allMessages: function () { return activity().then(function (a) { return a.messages; }); },
-    setupStorage: function (keyId, key) { return api("setupStorage", { masterKeyId: keyId, masterKey: key }); },
+    setupStorage: function (keyId, key, bucket) { return api("setupStorage", { masterKeyId: keyId, masterKey: key, bucket: bucket }); },
     poll: function (clientId) { return api("poll", { clientId: clientId }); },
     allClientNames: function () { return activity().then(function (a) { return a.clients || []; }); },
     allInquiries: function () { return activity().then(function (a) { return a.inquiries || []; }); },
@@ -600,7 +646,7 @@
   ["getSettings", "saveSettings", "adminLogin", "listClients", "getClient", "saveClient", "deleteClient",
    "findClient", "findShared", "googleLogin", "chooseGallery", "newClient", "listPhotos", "addPhoto",
    "deletePhoto", "photoBlob", "download", "listContracts", "saveContract", "deleteContract", "allContracts",
-   "listMessages", "addMessage", "markRead", "allMessages", "setupStorage",
+   "listMessages", "addMessage", "markRead", "allMessages", "setupStorage", "portfolio", "addPortfolioPhoto",
    "poll", "allClientNames", "allInquiries", "listInquiries", "deleteInquiry"].forEach(function (name) {
     GS[name] = function () {
       var args = arguments;

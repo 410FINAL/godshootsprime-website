@@ -276,6 +276,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .sheet textarea { min-height: 96px; resize: vertical; font-size: 16px; line-height: 1.6; }
 .sheet .row { display: flex; gap: 12px; justify-content: space-between; align-items: center; }
 .sheet .row .btn { flex: 1; }
+#save-hint { color: var(--ink); line-height: 1.6; }
+.photos-tip { flex-basis: 100%; margin: 4px 0 0; color: var(--grey); }
 
 footer { border-top: 1px solid var(--line); }
 footer .wrap {
@@ -549,6 +551,18 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   </div>
 </div>
 
+<div class="sheet" id="save-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="save-title">
+  <div>
+    <h3 id="save-title">Ready to <em>save.</em></h3>
+    <p id="save-line"></p>
+    <p class="label" id="save-hint"></p>
+    <div class="row">
+      <button class="label muted" type="button" id="save-cancel">Stop</button>
+      <button class="btn solid" type="button" id="save-go">Save to Photos</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast label" id="toast" role="status"></div>
 
 <script src="gallery-store.js"></script>
@@ -636,6 +650,7 @@ function saveBlob(blob, name) {
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
 }
 function downloadOne(p) {
+  if (TO_PHOTOS) return toPhotos([p]);
   toast("Preparing " + p.name);
   return GS.download(p).catch(function (e) { toast(e.message || "That download didn't work. Try again."); });
 }
@@ -654,15 +669,21 @@ function loadZip() {
 }
 /* "Download all". A computer gets zip files (split into parts so a big gallery never has to sit in
    memory at once). A phone can't hold a zip of full-size camera files: building one is what made
-   iPhones reload the page. There it hands the photos to the share sheet ten at a time, where
-   "Save Images" puts them straight into Photos. */
+   iPhones reload the page. There, and for every single Save on an iPhone, photos go through the
+   share sheet, whose "Save Image" / "Save N Images" puts them straight into the Photos app
+   (a plain download on an iPhone always lands in Files). */
 var PHONE = matchMedia("(pointer: coarse)").matches;
+var IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform || "") && navigator.maxTouchPoints > 1);
 function canShareFiles() {
-  try { return !!(navigator.canShare && navigator.canShare({ files: [new File([""], "x.jpg", { type: "image/jpeg" })] })); } catch (e) { return false; }
+  try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [new File([""], "x.jpg", { type: "image/jpeg" })] })); } catch (e) { return false; }
+}
+var TO_PHOTOS = IOS && canShareFiles();
+function photosTip(nt) {
+  if (TO_PHOTOS) nt.insertAdjacentHTML("beforeend", '<p class="label photos-tip">On iPhone, Save sends photos straight to your Photos app.</p>');
 }
 function downloadAll(photos, zipName, btn) {
   if (!photos.length) return;
-  if (PHONE && canShareFiles()) return shareAll(photos, btn);
+  if (PHONE && canShareFiles()) return toPhotos(photos);
   var limit = PHONE ? 250e6 : 1500e6, parts = [[]], size = 0;
   photos.forEach(function (p) {
     var n = p.size || 20e6;
@@ -694,34 +715,89 @@ function downloadAll(photos, zipName, btn) {
     toast("Couldn't build the zip. Save images one at a time instead.");
   }).then(function () { btn.disabled = false; btn.textContent = label; });
 }
-function shareAll(photos, btn) {
-  var label = btn.textContent, BATCH = 10, at = 0, ready = null;
-  function batchLabel() { return "Save " + (at + 1) + (ready.length > 1 ? "–" + (at + ready.length) : "") + " of " + photos.length; }
+
+/* The share sheet only offers "Save Image" for files it knows are pictures, so the type is set
+   from the file name rather than trusted from storage (which may say application/octet-stream). */
+var IMG_TYPES = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif", tif: "image/tiff", tiff: "image/tiff" };
+function asImageFile(blob, name) {
+  var ext = (/\.([a-z0-9]+)$/i.exec(name) || [])[1];
+  var type = IMG_TYPES[(ext || "").toLowerCase()] || (/^image\//.test(blob.type) ? blob.type : "image/jpeg");
+  if (!ext) name += ".jpg";
+  return new File([blob], name, { type: type });
+}
+
+/* Save to Photos. iOS only opens the share sheet straight from a tap, and fetching a full-size
+   photo takes longer than that tap stays valid, so each batch is fetched first and then saved with
+   one tap on "Save to Photos". Batches stay small (10 photos, about 200 MB) so a big event never
+   holds hundreds of camera files in the phone's memory at once. */
+var saveRun = null;
+function toPhotos(photos) {
+  if (saveRun) { $("save-sheet").hidden = false; return; }
+  var batches = [[]], size = 0;
+  photos.forEach(function (p) {
+    var cur = batches[batches.length - 1], n = p.size || 20e6;
+    if (cur.length && (cur.length >= 10 || size + n > 200e6)) { batches.push(cur = []); size = 0; }
+    cur.push(p); size += n;
+  });
+  var run = saveRun = { at: 0, files: null, saved: 0 }, total = photos.length, one = total === 1;
+  var sheet = $("save-sheet"), go = $("save-go");
+  var many = function (n) { return n === 1 ? "Save Image" : "Save " + n + " Images"; };
+  function range(i) {
+    var start = 0; for (var k = 0; k < i; k++) start += batches[k].length;
+    return { from: start + 1, to: start + batches[i].length };
+  }
+  function show(title, line, btn, ready) {
+    $("save-title").innerHTML = title; $("save-line").textContent = line;
+    go.textContent = btn; go.disabled = !ready; sheet.hidden = false;
+  }
   function prepare() {
-    var part = photos.slice(at, at + BATCH), got = [];
-    btn.disabled = true; btn.textContent = "Preparing " + (at + 1) + "–" + (at + part.length);
-    return part.reduce(function (q, p) {
-      return q.then(function () { return GS.photoBlob(p).then(function (b) { got.push(new File([b], p.name, { type: b.type || "image/jpeg" })); }); });
-    }, Promise.resolve()).then(function () {
-      ready = got; btn.disabled = false; btn.textContent = batchLabel();
+    var part = batches[run.at], got = new Array(part.length), done = 0, r = range(run.at), next = 0;
+    var where = one ? "" : "Photos " + r.from + (r.to > r.from ? "–" + r.to : "") + " of " + total;
+    show("Getting your <em>photo" + (one ? "" : "s") + ".</em>", where || "Full-resolution photo", "Preparing" + (one ? "…" : " 0 / " + part.length), false);
+    /* Three at a time: quicker on a phone signal without holding more than one batch. */
+    function worker() {
+      if (run !== saveRun || next >= part.length) return Promise.resolve();
+      var i = next++;
+      return GS.photoBlob(part[i]).then(function (b) {
+        got[i] = asImageFile(b, part[i].name);
+        if (run === saveRun && !one) go.textContent = "Preparing " + (++done) + " / " + part.length;
+      }).then(worker);
+    }
+    return Promise.all([worker(), worker(), worker()]).then(function () {
+      if (run !== saveRun) return;
+      run.files = got;
+      show("Ready to <em>save.</em>", where || "Full-resolution photo", "Save to Photos", true);
+      $("save-hint").textContent = "In the menu that opens, tap \u201c" + many(got.length) + "\u201d to add " + (got.length === 1 ? "it" : "them") + " to Photos.";
+    }).catch(function (e) {
+      if (run !== saveRun) return;
+      stop(e && e.message && !/fetch|load/i.test(e.message) ? e.message : "That photo didn't download. Check your signal and try again.");
     });
   }
-  function finish(msg) { ready = null; btn.onclick = null; btn.textContent = label; btn.disabled = false; btn._sharing = false; if (msg) toast(msg); }
-  btn._sharing = true;
-  /* The share sheet has to open straight from a tap, so each batch is: tap to prepare, tap to save. */
-  btn.onclick = function (e) {
-    e.stopImmediatePropagation();
-    if (!ready || btn.disabled) return;
-    navigator.share({ files: ready }).then(function () {
-      at += ready.length; ready = null;
-      if (at >= photos.length) return finish("All " + photos.length + " saved");
-      prepare().catch(function () { finish("That didn't work. Save images one at a time instead."); });
+  function stop(msg) {
+    if (run === saveRun) saveRun = null;
+    run.files = null; sheet.hidden = true; go.onclick = null; $("save-cancel").onclick = null;
+    if (msg) toast(msg);
+  }
+  go.onclick = function () {
+    if (!run.files || go.disabled) return;
+    var files = run.files;
+    go.disabled = true;
+    navigator.share({ files: files }).then(function () {
+      run.saved += files.length; run.files = null; run.at++;
+      if (run.at >= batches.length) return stop(one ? "Saved" : "All " + total + " photos saved");
+      prepare();
     }, function (err) {
-      if (err && err.name === "AbortError") return; // closed the sheet: the same batch stays ready
-      finish("Couldn't open the share sheet. Save images one at a time instead.");
+      go.disabled = false;
+      if (err && err.name === "AbortError") return;          // closed the menu: the same photos stay ready
+      if (err && err.name === "NotAllowedError") return;     // tap again
+      stop("Couldn't open the save menu. Try again, or save from a computer.");
     });
   };
-  prepare().catch(function () { finish("That didn't work. Save images one at a time instead."); });
+  $("save-cancel").onclick = function () {
+    stop(run.saved ? run.saved + " of " + total + " saved. Tap Save again to continue." : "");
+  };
+  $("save-hint").textContent = "Your photos will go straight to the Photos app.";
+  prepare();
 }
 
 var toastTimer;
@@ -1050,8 +1126,9 @@ function buildFinals() {
     nt.innerHTML = '<div><span class="label muted">Closed on ' + fmtDate(w.until) + '</span><br><b>The download window has closed.</b></div>' +
       '<a class="link" href="mailto:' + GS.esc(S.contactEmail) + '?subject=' + encodeURIComponent("Reopen downloads: " + C.name) + '">Ask me to reopen it</a>';
   }
+  if (w.open) photosTip(nt);
   if ($("all-finals")) $("all-finals").addEventListener("click", function () {
-    if (!this._sharing) downloadAll(lists.finals, slug(C.name) + "-finals.zip", this);
+    downloadAll(lists.finals, slug(C.name) + "-finals.zip", this);
   });
   lists.finals.forEach(function (p, i) {
     var a = document.createElement("button");
@@ -1103,8 +1180,9 @@ function paintFiles() {
     nt.classList.remove("closed");
     nt.innerHTML = '<div><span class="label muted">Full resolution</span><br><b>' + lists.downloads.length + ' images</b></div>' +
       '<button class="btn solid" type="button" id="all-files">Download all</button>';
-    $("all-files").addEventListener("click", function () { if (!this._sharing) downloadAll(lists.downloads, slug(C.name) + "-jpegs.zip", this); });
+    $("all-files").addEventListener("click", function () { downloadAll(lists.downloads, slug(C.name) + "-jpegs.zip", this); });
   }
+  if (lists.downloads.length) photosTip(nt);
   document.querySelectorAll("#grid-files .act").forEach(function (a) {
     var got = downloaded.indexOf(a.dataset.name) > -1;
     a.textContent = got ? "Saved" : canSave({ name: a.dataset.name }) ? "Save" : "Limit reached";

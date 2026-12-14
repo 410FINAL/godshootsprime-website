@@ -207,6 +207,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .tile.on .frame { outline: 1px solid var(--white); outline-offset: -1px; }
 .tile.on .name { color: var(--white); }
 .grid.only-picked .tile:not(.on) { display: none; }
+.grid.locked .pick.dl, .tile.off .pick.dl { display: none; }
+.grid.choosing .tile.off .frame { opacity: .35; }
 
 /* Camera folders, when the photographer chooses to show them */
 .fstrip { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 28px; }
@@ -236,6 +238,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .tray .count b { font: 400 26px/1 var(--display); color: var(--white); margin-right: 6px; letter-spacing: 0; }
 .tray .count { color: var(--grey); }
 .tray .btn { min-height: 48px; }
+.tray .side-btns { display: flex; align-items: center; gap: 20px; }
 
 /* Lightbox */
 .lb {
@@ -518,6 +521,16 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   </div>
 </div>
 
+<div class="tray away" id="dl-tray" aria-live="polite">
+  <div class="wrap">
+    <span class="label count"><b id="dl-n">0</b> <span id="dl-of"></span></span>
+    <div class="side-btns">
+      <button class="label muted" type="button" id="dl-cancel">Cancel</button>
+      <button class="btn solid" type="button" id="dl-save">Save</button>
+    </div>
+  </div>
+</div>
+
 <nav class="tabbar" id="tabbar" role="tablist" aria-label="Gallery sections" hidden></nav>
 
 <div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="Photograph">
@@ -679,7 +692,8 @@ function canShareFiles() {
 }
 var TO_PHOTOS = IOS && canShareFiles();
 function photosTip(nt) {
-  if (TO_PHOTOS) nt.insertAdjacentHTML("beforeend", '<p class="label photos-tip">On iPhone, Save sends photos straight to your Photos app.</p>');
+  if (!TO_PHOTOS) nt.insertAdjacentHTML("beforeend", '<p class="label photos-tip">Tick the boxes to save up to 15 at once.</p>');
+  else nt.insertAdjacentHTML("beforeend", '<p class="label photos-tip">Tick the boxes to save up to 15 at once. On iPhone, Save sends photos straight to your Photos app.</p>');
 }
 function downloadAll(photos, zipName, btn) {
   if (!photos.length) return;
@@ -728,15 +742,16 @@ function asImageFile(blob, name) {
 
 /* Save to Photos. iOS only opens the share sheet straight from a tap, and fetching a full-size
    photo takes longer than that tap stays valid, so each batch is fetched first and then saved with
-   one tap on "Save to Photos". Batches stay small (10 photos, about 200 MB) so a big event never
+   one tap on "Save to Photos". Batches stay small (10 photos, about 250 MB) so a big event never
    holds hundreds of camera files in the phone's memory at once. */
 var saveRun = null;
-function toPhotos(photos) {
+function toPhotos(photos, maxN, maxBytes) {
+  maxN = maxN || 10; maxBytes = maxBytes || 250e6;
   if (saveRun) { $("save-sheet").hidden = false; return; }
   var batches = [[]], size = 0;
   photos.forEach(function (p) {
     var cur = batches[batches.length - 1], n = p.size || 20e6;
-    if (cur.length && (cur.length >= 10 || size + n > 200e6)) { batches.push(cur = []); size = 0; }
+    if (cur.length && (cur.length >= maxN || size + n > maxBytes)) { batches.push(cur = []); size = 0; }
     cur.push(p); size += n;
   });
   var run = saveRun = { at: 0, files: null, saved: 0 }, total = photos.length, one = total === 1;
@@ -800,6 +815,75 @@ function toPhotos(photos) {
   prepare();
 }
 
+/* Choose a few: tick up to 15 photos in Finals or Downloads and save them in one go
+   (one "Save 10 Images" on an iPhone, one small zip on a computer). In Downloads with a
+   limit, only as many new photos as are left can be ticked. */
+var CHOOSE_MAX = 15, choose = null;
+function startChoose(section) {
+  endChoose();
+  choose = { section: section, picked: [] };
+  $("grid-" + section).classList.add("choosing");
+  $("dl-tray").classList.remove("away"); document.body.classList.add("has-tray");
+}
+function endChoose() {
+  if (!choose) return;
+  var g = $("grid-" + choose.section);
+  if (g) { g.classList.remove("choosing"); g.querySelectorAll(".tile").forEach(function (t) { t.classList.remove("on", "off"); }); }
+  var was = choose.section;
+  choose = null;
+  if (was === "files") paintFiles();
+  $("dl-tray").classList.add("away");
+  document.body.classList.toggle("has-tray", !!C && current === "select" && lists.proofs.length > 0);
+}
+function chooseToggle(p, fig) {
+  if (!choose || choose.section !== current) startChoose(current);
+  var i = choose.picked.indexOf(p);
+  if (i > -1) choose.picked.splice(i, 1);
+  else {
+    if (choose.section === "files" && !canSave(p)) { toast("You've used all " + C.downloadLimit + " downloads."); return; }
+    var newOnes = choose.picked.filter(function (q) { return downloaded.indexOf(q.name) < 0; }).length;
+    if (choose.picked.length >= CHOOSE_MAX) { toast("Up to " + CHOOSE_MAX + " at a time. Save these, then pick more."); return; }
+    if (choose.section === "files" && C.downloadLimit && downloaded.indexOf(p.name) < 0 && newOnes >= filesLeft()) {
+      toast("You have " + filesLeft() + " download" + (filesLeft() === 1 ? "" : "s") + " left."); return;
+    }
+    choose.picked.push(p);
+  }
+  if (!choose.picked.length) return endChoose();
+  paintChoose();
+}
+function paintChoose() {
+  if (!choose) return;
+  var names = choose.picked.map(function (p) { return p.name; }), n = names.length;
+  var full = n >= CHOOSE_MAX;
+  $("grid-" + choose.section).querySelectorAll(".tile").forEach(function (t) {
+    var on = names.indexOf(t.dataset.name) > -1;
+    t.classList.toggle("on", on);
+    t.classList.toggle("off", !on && (full || (choose.section === "files" && !canSave({ name: t.dataset.name }))));
+    var pk = t.querySelector(".pick.dl"); if (pk) pk.setAttribute("aria-pressed", String(on));
+  });
+  $("dl-n").textContent = n;
+  $("dl-of").textContent = "of " + CHOOSE_MAX;
+  $("dl-save").textContent = n ? "Save " + n : "Save";
+  $("dl-save").disabled = !n;
+}
+$("dl-cancel").addEventListener("click", endChoose);
+$("dl-save").addEventListener("click", function () {
+  if (!choose || !choose.picked.length) return;
+  var section = choose.section, sel = choose.picked.slice();
+  if (section === "finals" && !finalsOpen()) { toast("The download window has closed."); return endChoose(); }
+  if (section === "files" && C.downloadLimit) {
+    sel = sel.filter(canSave);
+    sel.forEach(function (p) { if (downloaded.indexOf(p.name) < 0) downloaded.push(p.name); });
+    if (guest) ls("gsp-dl-" + C.id, JSON.stringify(downloaded));
+    else { C.downloaded = downloaded.slice(); if (GS.mode !== "remote") save(); }
+  }
+  endChoose();
+  if (section === "files") paintFiles();
+  if (!sel.length) return;
+  if (TO_PHOTOS || sel.length === 1) return sel.length === 1 ? downloadOne(sel[0]) : toPhotos(sel, CHOOSE_MAX, 400e6);
+  downloadAll(sel, slug(C.name) + "-" + sel.length + "-photos.zip", this);
+});
+
 var toastTimer;
 function toast(msg) {
   var t = $("toast");
@@ -846,6 +930,7 @@ $("sign-out").addEventListener("click", function () {
   if (guest) { location.href = "index.html"; return; }
   C = null; lists = { proofs: [], finals: [], downloads: [] }; folderView = {};
   clearGrids();
+  endChoose();
   $("room").hidden = true; $("tabbar").hidden = true; $("tray").classList.add("away");
   document.body.classList.remove("has-tray");
   $("pw").value = ""; $("bar-side").textContent = "Back to site";
@@ -954,6 +1039,14 @@ function tile(p, i, section, action) {
   v.appendChild(fr);
   v.addEventListener("click", function () { openLb(section, p); });
   fig.appendChild(v);
+  if (section === "finals" || section === "files") {
+    fig.dataset.name = p.name;
+    var pk = document.createElement("button");
+    pk.type = "button"; pk.className = "pick dl"; pk.setAttribute("aria-label", "Choose " + p.name);
+    pk.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    pk.addEventListener("click", function () { chooseToggle(p, fig); });
+    fig.appendChild(pk);
+  }
   var meta = document.createElement("div"); meta.className = "meta";
   var nm = document.createElement("span"); nm.className = "name"; nm.textContent = p.name;
   meta.appendChild(nm);
@@ -1049,6 +1142,7 @@ function paintPicks() {
   updateTray();
 }
 function updateTray() {
+  if (choose && choose.section !== current) endChoose();
   var on = !!C && current === "select" && lists.proofs.length > 0;
   $("tray").classList.toggle("away", !on);
   document.body.classList.toggle("has-tray", on);
@@ -1126,6 +1220,7 @@ function buildFinals() {
     nt.innerHTML = '<div><span class="label muted">Closed on ' + fmtDate(w.until) + '</span><br><b>The download window has closed.</b></div>' +
       '<a class="link" href="mailto:' + GS.esc(S.contactEmail) + '?subject=' + encodeURIComponent("Reopen downloads: " + C.name) + '">Ask me to reopen it</a>';
   }
+  grid.classList.toggle("locked", !w.open);
   if (w.open) photosTip(nt);
   if ($("all-finals")) $("all-finals").addEventListener("click", function () {
     downloadAll(lists.finals, slug(C.name) + "-finals.zip", this);
@@ -1187,6 +1282,7 @@ function paintFiles() {
     var got = downloaded.indexOf(a.dataset.name) > -1;
     a.textContent = got ? "Saved" : canSave({ name: a.dataset.name }) ? "Save" : "Limit reached";
     a.disabled = !got && !canSave({ name: a.dataset.name });
+    if (!choose) a.closest(".tile").classList.toggle("off", a.disabled);
   });
   if (lbSection === "files") paintLbAct();
 }

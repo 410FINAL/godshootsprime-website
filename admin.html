@@ -198,6 +198,10 @@ input[type="date"].text { color-scheme: dark; }
 .confirm { display: flex; justify-content: space-between; align-items: center; gap: 12px 20px; flex-wrap: wrap; border: 1px solid var(--dim); padding: 12px 14px; font-size: 14px; color: var(--grey); }
 .confirm b { color: var(--white); font-weight: 400; }
 .confirm .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.moverow { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; margin: -4px 0 18px; font-size: 14px; color: var(--grey); }
+.moverow:empty { display: none; }
+.moverow .confirm { flex: 1 1 100%; }
+#ptabs .tab.catch { color: var(--white); outline: 1px solid var(--white); outline-offset: 4px; }
 .switches { display: flex; flex-wrap: wrap; gap: 10px 28px; }
 .switch.mini { justify-content: flex-start; gap: 12px; font-size: 14px; color: var(--grey); }
 .switch.mini i { width: 40px; height: 22px; }
@@ -815,6 +819,7 @@ function renderFolder(c) {
     /* Photos */
     '<section class="card wide"><div class="photohead"><h2>Photos</h2><div class="tabs" role="tablist" id="ptabs"></div></div>' +
       '<p class="sub" id="psub"></p>' +
+      '<div class="moverow" id="move-row"></div>' +
       '<div class="cams">' +
         '<div class="cams-head"><span class="label">Camera folders</span><div class="cams-acts" id="cam-acts"></div></div>' +
         '<div class="fstrip" id="cam-strip"></div>' +
@@ -988,13 +993,80 @@ function renderFolder(c) {
       var n = photos.filter(function (p) { return p.section === t.key && !p.pending; }).length;
       return '<button class="tab" type="button" role="tab" data-p="' + t.key + '" aria-selected="' + (t.key === folderTab) + '">' + t.title + "<sup>" + n + "</sup></button>";
     }).join("");
-    $("ptabs").querySelectorAll("[data-p]").forEach(function (b) { b.onclick = function () { folderTab = b.dataset.p; paintPhotos(); }; });
+    $("ptabs").querySelectorAll("[data-p]").forEach(function (b) {
+      b.onclick = function () { folderTab = b.dataset.p; paintPhotos(); };
+      /* Drag a photo onto another section's tab to move it there (e.g. Proofs to Finals). */
+      b.addEventListener("dragover", function (e) { if (!dragging || dragging.section === b.dataset.p) return; e.preventDefault(); b.classList.add("catch"); });
+      b.addEventListener("dragleave", function () { b.classList.remove("catch"); });
+      b.addEventListener("drop", function (e) {
+        if (!dragging) return;
+        e.preventDefault(); b.classList.remove("catch");
+        var p = dragging; dragging = null;
+        movePhotos([p], b.dataset.p);
+      });
+    });
+    paintMoveRow();
     $("psub").textContent = PT.filter(function (t) { return t.key === folderTab; })[0].sub;
     var to = dropFolder();
     $("drop-to").innerHTML = "Adding to <b>" + titleOf(folderTab) + "</b> · " +
       (to === "auto" ? "sorted into camera folders" : to ? "<b>" + esc(folderById(to).name) + "</b>" : "no folder");
     $("auto-sort").checked = c.autoSort; $("show-cams").checked = c.showFolders;
     paintCams();
+  }
+  /* Move what's shown in this section to another section, without uploading again. */
+  var moving = false;
+  function paintMoveRow() {
+    var row = $("move-row");
+    if (!row || moving) return;
+    var here = photos.filter(function (p) { return shownHere(p) && !p.pending; });
+    if (!here.length) { row.innerHTML = ""; return; }
+    var what = camView === "all" ? (here.length === 1 ? "this photo" : "these " + here.length + " photos") :
+      plural(here.length, "photo") + " in " + (camView === "none" ? "No folder" : esc(folderById(camView).name));
+    row.innerHTML = "<span>Move " + what + " to</span>" + PT.filter(function (t) { return t.key !== folderTab; }).map(function (t) {
+      return '<button class="btn small quiet" type="button" data-move="' + t.key + '">' + t.title + "</button>";
+    }).join("") + '<div class="confirm" id="move-confirm" hidden></div>';
+    row.querySelectorAll("[data-move]").forEach(function (b) {
+      b.onclick = function () {
+        var to = b.dataset.move, box = $("move-confirm");
+        box.innerHTML = "<span>Move " + what + " from <b>" + titleOf(folderTab) + "</b> to <b>" + titleOf(to) + "</b>?" +
+          (to === "proofs" ? "" : folderTab === "proofs" ? " Anything your client picked stays in their selection." : "") + "</span>" +
+          '<span class="row"><button class="btn small solid" type="button" id="move-yes">Move to ' + titleOf(to) + '</button><button class="btn small quiet" type="button" id="move-no">Cancel</button></span>';
+        box.hidden = false;
+        $("move-no").onclick = function () { box.hidden = true; };
+        $("move-yes").onclick = function () { movePhotos(here, to); };
+      };
+    });
+  }
+  function movePhotos(list, to) {
+    list = list.filter(function (p) { return !p.pending && p.section !== to; });
+    if (!list.length || moving) return;
+    moving = true;
+    var row = $("move-row");
+    row.innerHTML = "<span>Moving " + plural(list.length, "photo") + " to " + titleOf(to) + "…</span>";
+    var byId = {};
+    list.forEach(function (p) { byId[p.id] = p; });
+    GS.movePhotos(c.id, list.map(function (p) { return p.id; }), to, function (done, all) {
+      if ($("move-row")) $("move-row").innerHTML = "<span>Moving to " + titleOf(to) + "… " + done + " of " + all + "</span>";
+    }).then(function (r) {
+      finishMove(r.moved, to, byId);
+      toast(plural(r.moved.length, "photo") + " moved to " + titleOf(to));
+    }, function (e) {
+      /* Some may have moved before the error: reload to show where everything is now. */
+      finishMove([], to, byId);
+      toast("The move stopped partway: " + (e.message || "try again") + ". Photos shown are where they are now.", 6000);
+    });
+  }
+  function finishMove(moved, to, byId) {
+    moving = false;
+    moved.forEach(function (m) {
+      var p = byId[m.from], f = p && c.photoFolders[keyOf(p)];
+      if (p) delete c.photoFolders[keyOf(p)];
+      if (f) c.photoFolders[to + "/" + m.name] = f;
+    });
+    if (moved.length) persist();
+    photos = photos.filter(function (p) { return !byId[p.id]; });
+    if (!document.contains(thumbsBox)) return;
+    loadPhotos();
   }
   function paintCams() {
     if (editing && $("cam-name") || dragging) return; /* don't redraw under someone typing a name or dragging a photo */

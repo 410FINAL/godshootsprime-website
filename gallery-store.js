@@ -316,6 +316,15 @@
       });
     },
     deletePhoto: function (id) { return del("photos", id); },
+    movePhotos: function (clientId, ids, to) {
+      return Promise.all(ids.map(function (id) {
+        return get("photos", id).then(function (p) {
+          if (!p || p.section === to) return null;
+          var from = p.section; p.section = to;
+          return put("photos", p).then(function () { return { from: id, id: id, section: to, name: p.name, was: from }; });
+        });
+      })).then(function (r) { return { moved: r.filter(Boolean) }; });
+    },
     download: function (p) { return photoBlob(p).then(function (b) { saveAs(b, p.name); }); },
     adminLogin: function (pw) {
       return Promise.all([hash(pw), this.getSettings()]).then(function (r) {
@@ -567,6 +576,20 @@
       });
     },
     deletePhoto: function (id) { return api("deletePhoto", { id: id }); },
+    /* Moves happen inside the bucket, a few photos per call so a big set never times out. */
+    movePhotos: function (clientId, ids, to, onProgress) {
+      var moved = [], i = 0;
+      function next() {
+        if (i >= ids.length) return Promise.resolve({ moved: moved });
+        var part = ids.slice(i, i + 10); i += part.length;
+        return api("movePhotos", { clientId: clientId, ids: part, to: to }).then(function (r) {
+          moved = moved.concat(r.moved || []);
+          if (onProgress) onProgress(i, ids.length);
+          return next();
+        });
+      }
+      return next();
+    },
 
     /* Portfolio (the public site's photos, in the website bucket). */
     portfolio: function (action, data) { return api("portfolio" + action, data); },
@@ -645,7 +668,7 @@
   };
   ["getSettings", "saveSettings", "adminLogin", "listClients", "getClient", "saveClient", "deleteClient",
    "findClient", "findShared", "googleLogin", "chooseGallery", "newClient", "listPhotos", "addPhoto",
-   "deletePhoto", "photoBlob", "download", "listContracts", "saveContract", "deleteContract", "allContracts",
+   "deletePhoto", "movePhotos", "photoBlob", "download", "listContracts", "saveContract", "deleteContract", "allContracts",
    "listMessages", "addMessage", "markRead", "allMessages", "setupStorage", "portfolio", "addPortfolioPhoto",
    "poll", "allClientNames", "allInquiries", "listInquiries", "deleteInquiry"].forEach(function (name) {
     GS[name] = function () {

@@ -391,6 +391,28 @@ const ACTIONS = {
       view: await b.signPut(`${base}_v/${name}.jpg`, "image/jpeg")
     };
   },
+  /* Move photos to another section (e.g. Proofs to Finals) without uploading them again:
+     the camera file and its two previews are copied inside the bucket, then the old ones removed. */
+  async movePhotos({ b, body, who }) {
+    admin(who);
+    const folder = folderOk(body.clientId);
+    if (!SECTIONS.includes(body.to)) throw new HttpError(400, "Bad section");
+    const ids = [].concat(body.ids || []).slice(0, 25);
+    const { keys } = await b.list(`photos/${folder}/`);
+    const have = new Set(keys.map(k => k.key));
+    const moved = [];
+    for (const id of ids) {
+      const { section, name } = photoKeyOk(folder, id);
+      if (section === body.to || !have.has(id)) continue;
+      const from = `photos/${folder}/${section}/`, to = `photos/${folder}/${body.to}/`;
+      const pairs = [[id, to + name], [`${from}_t/${name}.jpg`, `${to}_t/${name}.jpg`], [`${from}_v/${name}.jpg`, `${to}_v/${name}.jpg`]]
+        .filter(([src]) => have.has(src));
+      await Promise.all(pairs.map(([src, dst]) => b.copy(src, dst)));
+      await Promise.all(pairs.map(([src]) => b.del(src)));
+      moved.push({ from: id, id: to + name, section: body.to, name });
+    }
+    return { moved };
+  },
   async deletePhoto({ b, body, who }) {
     admin(who);
     const folder = String(body.id || "").split("/")[1];

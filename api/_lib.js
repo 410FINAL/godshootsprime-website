@@ -3,7 +3,7 @@
    variables set in Vercel and never reach the browser. */
 import crypto from "node:crypto";
 import {
-  S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command
+  S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command, CopyObjectCommand
 } from "@aws-sdk/client-s3";
 
 const env = process.env;
@@ -83,6 +83,11 @@ function bucket(s3, name) {
       return s3.send(new PutObjectCommand({ Bucket: name, Key: key, Body: body, ContentType: type || "application/octet-stream" }));
     },
     del(key) { return s3.send(new DeleteObjectCommand({ Bucket: name, Key: key })); },
+    /* Server-side copy inside this bucket: nothing is downloaded or uploaded again. */
+    copy(from, to) {
+      const src = name + "/" + from.split("/").map(encodeURIComponent).join("/");
+      return s3.send(new CopyObjectCommand({ Bucket: name, Key: to, CopySource: src }));
+    },
     /* Every key under a prefix (follows pagination). */
     async list(prefix, delimiter) {
       const keys = [], prefixes = [];
